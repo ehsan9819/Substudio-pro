@@ -63,10 +63,20 @@ jobs:
           dst_plugin = os.path.join(pkg_dir, "NativeFFmpegHardsubPlugin.java")
           shutil.copy2("native/NativeFFmpegHardsubPlugin.java", dst_plugin)
 
-          # Fix double -> int cast for stats.getTime() in FFmpegKit 8.1.9
           with open(dst_plugin, "r", encoding="utf-8") as f:
               psrc = f.read()
+
+          # 1. Fix double -> int cast for stats.getTime()
           psrc = re.sub(r"int\s+tMs\s*=\s*stats\.getTime\(\);", "int tMs = (int) stats.getTime();", psrc)
+
+          # 2. Box durationMs as final long[] so Java allows referencing inside lambda
+          psrc = re.sub(
+              r"\blong\s+durationMs\s*=\s*([^;]+);",
+              r"final long[] durationMsBox = new long[]{\1};",
+              psrc
+          )
+          psrc = re.sub(r"\bdurationMs\b", "durationMsBox[0]", psrc)
+
           with open(dst_plugin, "w", encoding="utf-8") as f:
               f.write(psrc)
 
