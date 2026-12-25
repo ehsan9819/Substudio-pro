@@ -60,7 +60,15 @@ jobs:
 
           pkg_dir = "android/app/src/main/java/ir/ehsan/substudiomobile"
           os.makedirs(pkg_dir, exist_ok=True)
-          shutil.copy2("native/NativeFFmpegHardsubPlugin.java", os.path.join(pkg_dir, "NativeFFmpegHardsubPlugin.java"))
+          dst_plugin = os.path.join(pkg_dir, "NativeFFmpegHardsubPlugin.java")
+          shutil.copy2("native/NativeFFmpegHardsubPlugin.java", dst_plugin)
+
+          # Fix double -> int cast for stats.getTime() in FFmpegKit 8.1.9
+          with open(dst_plugin, "r", encoding="utf-8") as f:
+              psrc = f.read()
+          psrc = re.sub(r"int\s+tMs\s*=\s*stats\.getTime\(\);", "int tMs = (int) stats.getTime();", psrc)
+          with open(dst_plugin, "w", encoding="utf-8") as f:
+              f.write(psrc)
 
           main_act = os.path.join(pkg_dir, "MainActivity.java")
           if os.path.exists(main_act):
@@ -148,4 +156,8 @@ jobs:
           tag_name: v1.0.0-${{ github.run_number }}
           name: SubStudio Pro Mobile v1.0.0 (Build #${{ github.run_number }})
           body: |
-            ساب‌استودیو پرو
+            ساب‌استودیو پرو موبایل — نسخه اندروید با موتور بومی FFmpeg + libass
+            - رندر واقعی MP4 هاردساب با پشتیبانی کامل از زبان فارسی
+            - فونت‌های EhsanYekan و EhsanYekan2 و فونت‌های شخصی
+            - ایده و تولید احسان شمسی
+          files: SubStudioPro-Mobile-v1.0.apk
