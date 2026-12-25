@@ -1,0 +1,158 @@
+name: Build & Release SubStudio Pro Mobile APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unzip SubStudio_Mobile_Android_Project.zip if present
+        run: |
+          if [ -f "SubStudio_Mobile_Android_Project.zip" ]; then
+            unzip -o SubStudio_Mobile_Android_Project.zip -d project
+          fi
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install npm dependencies
+        run: |
+          DIR="."
+          [ -d "project" ] && DIR="project"
+          cd "$DIR"
+          npm install --no-audit --no-fund
+
+      - name: Add Capacitor Android platform
+        run: |
+          DIR="."
+          [ -d "project" ] && DIR="project"
+          cd "$DIR"
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Inject NativeFFmpegHardsubPlugin & Patch Gradle
+        run: |
+          DIR="."
+          [ -d "project" ] && DIR="project"
+          cd "$DIR"
+          python3 - << 'PY'
+          import os, re, shutil
+
+          pkg_dir = "android/app/src/main/java/ir/ehsan/substudiomobile"
+          os.makedirs(pkg_dir, exist_ok=True)
+          shutil.copy2("native/NativeFFmpegHardsubPlugin.java", os.path.join(pkg_dir, "NativeFFmpegHardsubPlugin.java"))
+
+          main_act = os.path.join(pkg_dir, "MainActivity.java")
+          if os.path.exists(main_act):
+              with open(main_act, "r", encoding="utf-8") as f:
+                  src = f.read()
+              if "registerPlugin(NativeFFmpegHardsubPlugin.class)" not in src:
+                  if "onCreate" not in src:
+                      src = src.replace(
+                          "public class MainActivity extends BridgeActivity {}",
+                          "import android.os.Bundle;\n\npublic class MainActivity extends BridgeActivity {\n  @Override\n  public void onCreate(Bundle savedInstanceState) {\n    registerPlugin(NativeFFmpegHardsubPlugin.class);\n    super.onCreate(savedInstanceState);\n  }\n}"
+                      )
+                  else:
+                      src = src.replace(
+                          "super.onCreate(",
+                          "registerPlugin(NativeFFmpegHardsubPlugin.class);\n    super.onCreate("
+                      )
+              with open(main_act, "w", encoding="utf-8") as f:
+                  f.write(src)
+
+          gradle_path = "android/app/build.gradle"
+          with open(gradle_path, "r", encoding="utf-8") as f:
+              g = f.read()
+
+          dep_line = "    implementation 'dev.ffmpegkit-maintained:ffmpeg-kit-full-gpl:8.1.9'"
+          if "ffmpeg-kit-full-gpl" not in g:
+              g = re.sub(r"(dependencies\s*\{)", r"\1\n" + dep_line, g, count=1)
+
+          if "packagingOptions" not in g and "packaging {" not in g:
+              g = g.replace(
+                  "android {",
+                  "android {\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n",
+                  1
+              )
+          with open(gradle_path, "w", encoding="utf-8") as f:
+              f.write(g)
+
+          vars_path = "android/variables.gradle"
+          if os.path.exists(vars_path):
+              with open(vars_path, "r", encoding="utf-8") as f:
+                  v = f.read()
+              v = re.sub(r"minSdkVersion\s*=\s*\d+", "minSdkVersion = 24", v)
+              v = re.sub(r"compileSdkVersion\s*=\s*\d+", "compileSdkVersion = 35", v)
+              v = re.sub(r"targetSdkVersion\s*=\s*\d+", "targetSdkVersion = 35", v)
+              with open(vars_path, "w", encoding="utf-8") as f:
+                  f.write(v)
+
+          res_dir = "android/app/src/main/res"
+          if os.path.exists("resources/icon.png"):
+              for mip in ["mipmap-mdpi", "mipmap-hdpi", "mipmap-xhdpi", "mipmap-xxhdpi", "mipmap-xxxhdpi"]:
+                  d = os.path.join(res_dir, mip)
+                  os.makedirs(d, exist_ok=True)
+                  shutil.copy2("resources/icon.png", os.path.join(d, "ic_launcher.png"))
+                  shutil.copy2("resources/icon.png", os.path.join(d, "ic_launcher_round.png"))
+                  shutil.copy2("resources/icon.png", os.path.join(d, "ic_launcher_foreground.png"))
+          if os.path.exists("resources/splash.png"):
+              d = os.path.join(res_dir, "drawable")
+              os.makedirs(d, exist_ok=True)
+              shutil.copy2("resources/splash.png", os.path.join(d, "splash.png"))
+          PY
+
+      - name: Sync Capacitor assets
+        run: |
+          DIR="."
+          [ -d "project" ] && DIR="project"
+          cd "$DIR"
+          npx cap sync android
+
+      - name: Build Debug APK with Gradle
+        run: |
+          DIR="."
+          [ -d "project" ] && DIR="project"
+          cd "$DIR/android"
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Rename APK for Release
+        run: |
+          APK=$(find . -path "*/build/outputs/apk/debug/app-debug.apk" | head -n 1)
+          cp "$APK" "SubStudioPro-Mobile-v1.0.apk"
+          ls -lh SubStudioPro-Mobile-v1.0.apk
+
+      - name: Publish APK directly to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0-${{ github.run_number }}
+          name: SubStudio Pro Mobile v1.0.0 (Build #${{ github.run_number }})
+          body: |
+            ساب‌استودیو پرو موبایل — نسخه اندروید با موتور بومی FFmpeg + libass
+            - رندر واقعی MP4 هاردساب با پشتیبانی کامل از زبان فارسی
+            - فونت‌های EhsanYekan و EhsanYekan2 و فونت‌های شخصی
+            - ایده و تولید احسان شمسی
+          files: SubStudioPro-Mobile-v1.0.apk
