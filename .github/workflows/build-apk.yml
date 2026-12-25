@@ -22,19 +22,16 @@ jobs:
             unzip -o SubStudio_Mobile_Android_Project.zip -d project
           fi
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Setup Java 21 (Temurin)
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
 
       - name: Install npm dependencies
         run: |
@@ -151,8 +148,4 @@ jobs:
           tag_name: v1.0.0-${{ github.run_number }}
           name: SubStudio Pro Mobile v1.0.0 (Build #${{ github.run_number }})
           body: |
-            ساب‌استودیو پرو موبایل — نسخه اندروید با موتور بومی FFmpeg + libass
-            - رندر واقعی MP4 هاردساب با پشتیبانی کامل از زبان فارسی
-            - فونت‌های EhsanYekan و EhsanYekan2 و فونت‌های شخصی
-            - ایده و تولید احسان شمسی
-          files: SubStudioPro-Mobile-v1.0.apk
+            ساب‌استودیو پرو
