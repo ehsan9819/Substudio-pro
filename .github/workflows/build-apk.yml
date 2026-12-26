@@ -1,4 +1,4 @@
-name: Build & Release SubStudio Pro Mobile APK
+name: Build & Release ZirNegar v2.0 Signed APK
 
 on:
   push:
@@ -27,9 +27,12 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Unzip SubStudio_Mobile_Android_Project.zip
+      - name: Unpack project ZIP if present
         run: |
-          if [ -f "SubStudio_Mobile_Android_Project.zip" ]; then
+          if [ -f "ZirNegar_Android_Project.zip" ]; then
+            mkdir -p project
+            unzip -o ZirNegar_Android_Project.zip -d project
+          elif [ -f "SubStudio_Mobile_Android_Project.zip" ]; then
             mkdir -p project
             unzip -o SubStudio_Mobile_Android_Project.zip -d project
           else
@@ -49,16 +52,17 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Inject NativeFFmpegHardsubPlugin & Patch Gradle
+      - name: Inject NativeFFmpegHardsubPlugin, Store Manifest & Gradle Config (v2.0.0)
         working-directory: project
         run: |
           python3 - << 'PY'
           import os, re, shutil
 
-          pkg_dir = "android/app/src/main/java/ir/ehsan/substudiomobile"
+          pkg_dir = "android/app/src/main/java/ir/ehsan/zirnegar"
           os.makedirs(pkg_dir, exist_ok=True)
           shutil.copy2("native/NativeFFmpegHardsubPlugin.java", os.path.join(pkg_dir, "NativeFFmpegHardsubPlugin.java"))
 
+          # 1. Register plugin in MainActivity.java
           main_act = os.path.join(pkg_dir, "MainActivity.java")
           if os.path.exists(main_act):
               with open(main_act, "r", encoding="utf-8") as f:
@@ -77,9 +81,13 @@ jobs:
               with open(main_act, "w", encoding="utf-8") as f:
                   f.write(src)
 
+          # 2. Patch android/app/build.gradle (FFmpegKit 8.1.9 + versionCode 2 + versionName 2.0.0 + 16KB packaging)
           gradle_path = "android/app/build.gradle"
           with open(gradle_path, "r", encoding="utf-8") as f:
               g = f.read()
+
+          g = re.sub(r"versionCode\s+\d+", "versionCode 2", g)
+          g = re.sub(r'versionName\s+"[^"]+"', 'versionName "2.0.0"', g)
 
           dep_line = "    implementation 'dev.ffmpegkit-maintained:ffmpeg-kit-full-gpl:8.1.9'"
           if "ffmpeg-kit-full-gpl" not in g:
@@ -94,6 +102,7 @@ jobs:
           with open(gradle_path, "w", encoding="utf-8") as f:
               f.write(g)
 
+          # 3. Ensure compileSdkVersion / targetSdkVersion = 35 and minSdkVersion = 24
           vars_path = "android/variables.gradle"
           if os.path.exists(vars_path):
               with open(vars_path, "r", encoding="utf-8") as f:
@@ -104,6 +113,25 @@ jobs:
               with open(vars_path, "w", encoding="utf-8") as f:
                   f.write(v)
 
+          # 4. Clean store-compliant AndroidManifest.xml permissions (Cafe Bazaar & Myket ready)
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          if os.path.exists(manifest_path):
+              with open(manifest_path, "r", encoding="utf-8") as f:
+                  m = f.read()
+              perms = [
+                  '    <uses-permission android:name="android.permission.INTERNET" />',
+                  '    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />',
+                  '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
+                  '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />'
+              ]
+              for p in perms:
+                  pname = re.search(r'android:name="([^"]+)"', p).group(1)
+                  if pname not in m:
+                      m = m.replace("</manifest>", p + "\n</manifest>")
+              with open(manifest_path, "w", encoding="utf-8") as f:
+                  f.write(m)
+
+          # 5. Copy icon.png & splash.png
           res_dir = "android/app/src/main/res"
           if os.path.exists("resources/icon.png"):
               for mip in ["mipmap-mdpi", "mipmap-hdpi", "mipmap-xhdpi", "mipmap-xxhdpi", "mipmap-xxxhdpi"]:
@@ -116,31 +144,67 @@ jobs:
               d = os.path.join(res_dir, "drawable")
               os.makedirs(d, exist_ok=True)
               shutil.copy2("resources/splash.png", os.path.join(d, "splash.png"))
+
+          print("ZirNegar v2.0.0 store-ready patch applied.")
           PY
 
-      - name: Sync Capacitor assets
+      - name: Sync Capacitor assets (includes all 6 EhsanYekan TTF fonts)
         working-directory: project
         run: npx cap sync android
 
-      - name: Build Debug APK with Gradle
+      - name: Prepare Release Keystore (Secrets or auto-generated RSA-2048)
+        id: keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          KS_PATH="$GITHUB_WORKSPACE/zirnegar-release.jks"
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "Using repository release keystore from GitHub Secrets."
+            echo "$KEYSTORE_BASE64" | base64 -d > "$KS_PATH"
+            echo "KS_PASS=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KS_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "KEY_PASS=$KEY_PASSWORD" >> "$GITHUB_ENV"
+          else
+            echo "Secrets not configured; generating valid RSA-2048 release keystore for signed APK."
+            keytool -genkeypair -v \
+              -keystore "$KS_PATH" \
+              -alias zirnegar \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass ZirNegar2026! -keypass ZirNegar2026! \
+              -dname "CN=ZirNegar, OU=Mobile, O=Ehsan Shamsi, L=Tehran, S=Tehran, C=IR"
+            echo "KS_PASS=ZirNegar2026!" >> "$GITHUB_ENV"
+            echo "KS_ALIAS=zirnegar" >> "$GITHUB_ENV"
+            echo "KEY_PASS=ZirNegar2026!" >> "$GITHUB_ENV"
+          fi
+          echo "KS_PATH=$KS_PATH" >> "$GITHUB_ENV"
+
+      - name: Build Signed Release APK with Gradle
         working-directory: project/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleRelease --no-daemon \
+            -Pandroid.injected.signing.store.file="$KS_PATH" \
+            -Pandroid.injected.signing.store.password="$KS_PASS" \
+            -Pandroid.injected.signing.key.alias="$KS_ALIAS" \
+            -Pandroid.injected.signing.key.password="$KEY_PASS"
 
-      - name: Rename APK for Release
+      - name: Rename Signed Release APK
         run: |
-          cp project/android/app/build/outputs/apk/debug/app-debug.apk SubStudioPro-Mobile-v1.0.apk
-          ls -lh SubStudioPro-Mobile-v1.0.apk
+          cp project/android/app/build/outputs/apk/release/app-release.apk ZirNegar-v2.0-release.apk
+          ls -lh ZirNegar-v2.0-release.apk
 
-      - name: Publish APK directly to GitHub Releases
+      - name: Publish Signed Release APK directly to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0-${{ github.run_number }}
-          name: SubStudio Pro Mobile v1.0.0 (Build #${{ github.run_number }})
+          tag_name: v2.0.0-${{ github.run_number }}
+          name: زیرنگار (ZirNegar) v2.0.0 Release (Build #${{ github.run_number }})
           body: |
-            ساب‌استودیو پرو موبایل — نسخه اندروید با موتور بومی FFmpeg + libass
-            - رندر واقعی MP4 هاردساب با پشتیبانی کامل از زبان فارسی
-            - فونت‌های EhsanYekan و EhsanYekan2 و فونت‌های شخصی
-            - ایده و تولید احسان شمسی
-          files: SubStudioPro-Mobile-v1.0.apk
+            زیرنگار | ZirNegar v2.0.0 — نسخه امضاشده Release آماده انتشار در کافه‌بازار و مایکت
+            - نام بسته: ir.ehsan.zirnegar (versionCode 2 / versionName 2.0.0 / targetSdk 35)
+            - موتور بومی FFmpeg + libass با executeWithArgumentsAsync، fonts.conf و تطبیق PlayResX/PlayResY
+            - ۶ فایل فونت احسان یکان و احسان یکان ۲ تعبیه‌شده داخل APK
+            - زیرنگار | ایده و تولید احسان شمسی
+          files: ZirNegar-v2.0-release.apk
