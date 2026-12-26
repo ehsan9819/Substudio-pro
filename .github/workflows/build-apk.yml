@@ -190,7 +190,7 @@ jobs:
       - name: Rename Signed Release APK
         run: |
           cp project/android/app/build/outputs/apk/release/app-release.apk ZirNegar-v2.3.1-release.apk
-          ls -lh ZirNegar-v2.3.1-release.apk
+          ls -lh ZirNegar-v2.3.2-release.apk
 
       - name: Publish Signed Release APK directly to GitHub Releases
         uses: softprops/action-gh-release@v2
@@ -198,9 +198,9 @@ jobs:
           tag_name: v2.3.1-${{ github.run_number }}
           name: زیرنگار (ZirNegar) v2.3.1 Release (Build #${{ github.run_number }})
           body: |
-            زیرنگار | ZirNegar v2.3.1 — نسخه امضاشده Release آماده انتشار در کافه‌بازار و مایکت
+            زیرنگار | ZirNegar v2.3.2 — نسخه امضاشده Release آماده انتشار در کافه‌بازار و مایکت
             - نام بسته: ir.ehsan.zirnegar (versionCode 6 / versionName 2.3.1 / targetSdk 35)
             - رفع نمایش لیست کامل استایل‌ها و فونت‌ها + دریافت زنده همه مدل‌های کلید API (اولویت مدل‌های Lite)
             - ۶ فایل فونت احسان یکان و احسان یکان ۲ تعبیه‌شده داخل APK
             - زیرنگار | ایده و تولید احسان شمسی
-          files: ZirNegar-v2.3.1-release.apk
+          files: ZirNegar-v2.3.2-release.apk
